@@ -655,7 +655,8 @@ class SizeField(models.CharField):
     (``10``, ``7.5``, ``DD``). ``show_chart_link=False`` hides the conversion
     chart link on the form control. ``selection="select"`` uses a dropdown
     of the size values. ``unavailable`` lists stored tokens that stay visible
-    with an `` (n/a)`` suffix and cannot be chosen.
+    with an `` (n/a)`` suffix and cannot be chosen. ``entry_regions`` limits
+    the region select to those regions.
     """
 
     def __init__(
@@ -665,10 +666,12 @@ class SizeField(models.CharField):
         show_chart_link: bool = True,
         selection: str = "autocomplete",
         unavailable: list[str] | None = None,
+        entry_regions: list[str] | None = None,
         **kwargs: Any,
     ) -> None:
         # Local import: widgets already imports this module.
         from django_fashion_size.widgets import (
+            _normalize_entry_regions,
             _normalize_selection,
             _normalize_unavailable,
         )
@@ -677,6 +680,7 @@ class SizeField(models.CharField):
         self.show_chart_link = bool(show_chart_link)
         self.selection = _normalize_selection(selection)
         self.unavailable = _normalize_unavailable(unavailable)
+        self.entry_regions = _normalize_entry_regions(entry_regions)
         kwargs.setdefault("max_length", 32)
         kwargs.setdefault("blank", True)
         kwargs.setdefault("default", "")
@@ -697,6 +701,8 @@ class SizeField(models.CharField):
             kwargs["selection"] = self.selection
         if self.unavailable:
             kwargs["unavailable"] = list(self.unavailable)
+        if self.entry_regions:
+            kwargs["entry_regions"] = list(self.entry_regions)
         return name, path, args, kwargs
 
     def contribute_to_class(
@@ -776,4 +782,6 @@ class SizeField(models.CharField):
                 kwargs.setdefault("selection", self.selection)
             if self.unavailable:
                 kwargs.setdefault("unavailable", list(self.unavailable))
+            if self.entry_regions:
+                kwargs.setdefault("entry_regions", list(self.entry_regions))
         return super().formfield(**kwargs)

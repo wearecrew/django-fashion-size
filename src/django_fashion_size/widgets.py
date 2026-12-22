@@ -134,33 +134,84 @@ def _entry_formats(size_type: SizeType) -> tuple[tuple[str, str], ...]:
     return _CHART_FORMATS
 
 
-def _normalize_entry_region(value: Any) -> str:
-    """Region slug for a locked entry select. Blank leaves the select open."""
+def _region_slug(value: Any) -> str:
+    """Lower-case region slug. ``eur`` is ``eu``. Blank stays blank."""
     if isinstance(value, Locale):
         slug = value.value
     else:
         slug = str(value or "").strip().lower().replace("_", "-")
+    if slug == "eur":
+        return "eu"
+    return slug
+
+
+def _normalize_entry_region(value: Any) -> str:
+    """Region slug for a locked entry select. Blank leaves the select open."""
+    slug = _region_slug(value)
     if not slug:
         return ""
-    if slug == "eur":
-        slug = "eu"
     if slug not in _REGION_LABELS:
         raise ValueError("entry_region must be a region (uk, eu, us, au, or fr).")
     return slug
 
 
+def _normalize_entry_regions(values: Any) -> tuple[str, ...]:
+    """Regions the entry select may offer. Empty leaves every region available."""
+    if values in (None, ""):
+        return ()
+    if isinstance(values, (str, Locale)):
+        raise TypeError("entry_regions must be a list of regions (uk, eu, us, au, or fr).")
+    try:
+        items = list(values)
+    except TypeError as exc:
+        raise TypeError("entry_regions must be a list of regions (uk, eu, us, au, or fr).") from exc
+    if not items:
+        return ()
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        slug = _region_slug(item)
+        if slug not in _REGION_LABELS:
+            raise ValueError("entry_regions must be regions (uk, eu, us, au, or fr).")
+        if slug in seen:
+            continue
+        seen.add(slug)
+        cleaned.append(slug)
+    return tuple(cleaned)
+
+
+def _region_list(regions: tuple[str, ...]) -> str:
+    """``UK``, ``UK or EU``, or ``UK, EU, or US``."""
+    labels = [_REGION_LABELS[region] for region in regions]
+    if len(labels) == 1:
+        return labels[0]
+    if len(labels) == 2:
+        return f"{labels[0]} or {labels[1]}"
+    return f"{', '.join(labels[:-1])}, or {labels[-1]}"
+
+
 def _select_formats(
-    size_type: SizeType, entry_region: str
+    size_type: SizeType,
+    entry_region: str,
+    entry_regions: tuple[str, ...] = (),
 ) -> tuple[tuple[tuple[str, str], ...], bool]:
     """Formats shown in the region select, and whether that select is locked.
 
-    Lengths and labels have no region. A lock on a chart size leaves one
-    region; the frontend adds Custom beside it when custom values are in play,
-    and disables the select when they are not.
+    Lengths and labels have no region. ``entry_regions`` keeps the caller's
+    order and drops regions this size does not have. A lock, or a list that
+    leaves one region, shows that region only; the frontend adds Custom beside
+    it when custom values are in play, and disables the select when they are not.
     """
     formats = _entry_formats(size_type)
-    if not entry_region or size_type.family in {SizeFamily.LABEL, SizeFamily.LENGTH}:
+    if size_type.family in {SizeFamily.LABEL, SizeFamily.LENGTH}:
         return formats, False
+    if entry_regions:
+        by_value = dict(formats)
+        formats = tuple(
+            (region, by_value[region]) for region in entry_regions if region in by_value
+        ) or formats
+    if not entry_region:
+        return formats, len(formats) == 1 and bool(entry_regions)
     locked = tuple(item for item in formats if item[0] == entry_region)
     if locked:
         return locked, True
@@ -178,6 +229,24 @@ def _check_entry_region(size_unit: SizeUnit | None, entry_region: str) -> None:
     if entry_region not in allowed:
         region = _REGION_LABELS[entry_region]
         raise ValueError(f"{size_unit.size_type.label} has no {region} sizes.")
+
+
+def _check_entry_regions(
+    size_unit: SizeUnit | None,
+    entry_regions: tuple[str, ...],
+    entry_region: str = "",
+) -> None:
+    """Reject a region list the fixed size unit cannot honour."""
+    if entry_region and entry_regions and entry_region not in entry_regions:
+        raise ValueError("entry_region must be one of entry_regions.")
+    if not entry_regions or size_unit is None:
+        return
+    family = size_unit.size_type.family
+    if family in {SizeFamily.LABEL, SizeFamily.LENGTH}:
+        return
+    allowed = {value for value, _label in _entry_formats(size_unit.size_type)}
+    if allowed.isdisjoint(entry_regions):
+        raise ValueError(f"{size_unit.size_type.label} has none of the entry regions.")
 
 
 def _label_language_rows(
@@ -748,6 +817,7 @@ def _convert_entry(
     brand_name: BrandName | str,
     product_type: str,
     entry_region: str = "",
+    entry_regions: tuple[str, ...] = (),
 ) -> str:
     try:
         storage = next(unit for unit in SIZE_UNITS if unit.slug == unit_slug)
@@ -766,6 +836,14 @@ def _convert_entry(
     if entry_region and regional and format_name != entry_region:
         region = _REGION_LABELS[entry_region]
         raise ValidationError(_("Enter the size in %(region)s.") % {"region": region})
+    if entry_regions and regional:
+        offered = tuple(
+            region for region, _label in _select_formats(size_type, entry_region, entry_regions)[0]
+        )
+        if format_name not in offered:
+            raise ValidationError(
+                _("Enter the size in %(regions)s.") % {"regions": _region_list(offered)}
+            )
     if format_name not in allowed:
         raise ValidationError(length_message or _NOT_ON_CHART)
     try:
@@ -827,6 +905,7 @@ def posted_size_token(
     entry_region: str = "",
     unavailable: tuple[str, ...] = (),
     size_unit: SizeUnit | None = None,
+    entry_regions: tuple[str, ...] = (),
 ) -> str | _InvalidEntry:
     """Storage token from the control, or the plain input when script is off."""
     if str(data.get(f"{name}__active") or "") != "1":
@@ -859,6 +938,7 @@ def posted_size_token(
             brand_name=str(data.get(f"{name}__brand") or "").strip(),
             product_type=_product_type_slug(data.get(f"{name}__product_type")),
             entry_region=entry_region,
+            entry_regions=entry_regions,
         )
     except ValidationError as exc:
         message = exc.messages[0] if exc.messages else _NOT_ON_CHART
@@ -906,6 +986,7 @@ def build_size_value_config(
     custom_values: list[str] | None = None,
     choices: list[str] | None = None,
     entry_region: Locale | str | None = None,
+    entry_regions: Sequence[Locale | str] | None = None,
     label: Any = "",
     units: Sequence[SizeUnit] | None = None,
     show_chart_link: bool = True,
@@ -917,13 +998,15 @@ def build_size_value_config(
     ``size_unit`` is the stored unit (a ``SizeUnit`` or a slug). ``units``
     embeds every unit a caller can switch to; omit it to embed ``size_unit``
     only. ``entry_region`` locks the region select the same way
-    ``SizeFormField`` does. ``show_chart_link`` hides the conversion chart
+    ``SizeFormField`` does. ``entry_regions`` limits that select to the
+    regions listed. ``show_chart_link`` hides the conversion chart
     when false. ``selection`` is ``autocomplete`` or ``select``. ``unavailable``
     lists stored tokens (or aliases) that stay visible with an `` (n/a)``
     suffix and cannot be chosen. The result has no ``sizeUnitField``,
     ``brandField``, or ``productTypeField`` — those belong to a Django form post.
     """
     region = _normalize_entry_region(entry_region)
+    regions = _normalize_entry_regions(entry_regions)
     mode = _normalize_selection(selection)
     blocked = _normalize_unavailable(unavailable)
     pinned: SizeUnit | None = None
@@ -948,7 +1031,10 @@ def build_size_value_config(
                 initial = pinned.slug
     if units is None:
         _check_entry_region(pinned, region)
+        _check_entry_regions(pinned, regions, region)
         selected = [pinned] if pinned is not None else []
+    elif region and regions and region not in regions:
+        raise ValueError("entry_region must be one of entry_regions.")
     else:
         selected = []
         seen: set[str] = set()
@@ -981,7 +1067,7 @@ def build_size_value_config(
             )
         scale, brand_chart = (None, None) if is_label else scales[key]
         formats = _entry_formats(unit.size_type)
-        select_formats, format_locked = _select_formats(unit.size_type, region)
+        select_formats, format_locked = _select_formats(unit.size_type, region, regions)
         chart_key = ""
         if scale is not None:
             chart_key = key
@@ -1067,6 +1153,7 @@ def build_size_value_config(
     return {
         "initialUnit": initial,
         "entryRegion": region,
+        "entryRegions": list(regions),
         "ageGroup": age,
         "gender": sex,
         "brand": brand,
@@ -1113,6 +1200,7 @@ def size_value_config(
         custom_values=list(widget.custom_values),
         choices=list(widget.choices) if widget.choices is not None else None,
         entry_region=widget.entry_region,
+        entry_regions=list(widget.entry_regions),
         label=label,
         units=included,
         show_chart_link=widget.show_chart_link,
@@ -1130,7 +1218,7 @@ class SizeValueWidget(forms.Widget):
 
     ``selection`` is ``autocomplete`` or ``select``. ``unavailable`` lists
     stored tokens that stay in the list with an `` (n/a)`` suffix and cannot
-    be chosen.
+    be chosen. ``entry_regions`` limits the region select to those regions.
     """
 
     def __init__(
@@ -1145,6 +1233,7 @@ class SizeValueWidget(forms.Widget):
         choices: list[str] | None = None,
         custom_values: list[str] | None = None,
         entry_region: Locale | str | None = None,
+        entry_regions: Sequence[Locale | str] | None = None,
         show_chart_link: bool = True,
         selection: str | None = None,
         unavailable: list[str] | None = None,
@@ -1159,10 +1248,12 @@ class SizeValueWidget(forms.Widget):
         self.choices = choices
         self.custom_values = _normalize_custom_values(custom_values)
         self.entry_region = _normalize_entry_region(entry_region)
+        self.entry_regions = _normalize_entry_regions(entry_regions)
         self.show_chart_link = bool(show_chart_link)
         self.selection = _normalize_selection(selection)
         self.unavailable = _normalize_unavailable(unavailable)
         _check_entry_region(self.size_unit, self.entry_region)
+        _check_entry_regions(self.size_unit, self.entry_regions, self.entry_region)
         self.config: dict[str, Any] = {}
         super().__init__(attrs)
 
@@ -1180,6 +1271,7 @@ class SizeValueWidget(forms.Widget):
             self.entry_region,
             self.unavailable,
             self.size_unit,
+            self.entry_regions,
         )
         if isinstance(parsed, _InvalidEntry):
             return parsed
@@ -1210,10 +1302,14 @@ class SizeValueWidget(forms.Widget):
         initial_unit = str(config.get("initialUnit") or "")
         measurement = (config.get("units") or {}).get(initial_unit, {}).get("measurement") or {}
         shown = measurement.get("formats") or []
+        shown_values = {item.get("value") for item in shown}
+        storage_format = measurement.get("storage_format", "")
         if measurement.get("format_locked") and shown:
             initial_format = shown[0]["value"]
+        elif storage_format in shown_values or not shown:
+            initial_format = storage_format
         else:
-            initial_format = measurement.get("storage_format", "")
+            initial_format = shown[0]["value"]
         hidden_values = {
             "entry": token,
             "format": initial_format,
@@ -1262,6 +1358,14 @@ class SizeFormField(forms.CharField):
     and cannot be changed. Length and label units have no region list, so
     the lock does not apply to them.
 
+    ``entry_regions`` limits that select to the regions listed, in that
+    order (``uk``, ``eu``, ``us``, ``au``, or ``fr``; ``eur`` is accepted
+    as ``eu``). Regions the size does not have are left out. One remaining
+    region locks the select. A posted size in any other region is rejected.
+    Length and label units ignore the list. When the size unit is fixed,
+    the list must include a region that size supports. ``entry_region``
+    must be one of ``entry_regions`` when both are set.
+
     ``show_chart_link`` defaults to true. Set it false to omit the
     conversion-chart link.
 
@@ -1286,6 +1390,7 @@ class SizeFormField(forms.CharField):
         gender: str | None = None,
         custom_values: list[str] | None = None,
         entry_region: Locale | str | None = None,
+        entry_regions: Sequence[Locale | str] | None = None,
         show_chart_link: bool | None = None,
         selection: str | None = None,
         unavailable: list[str] | None = None,
@@ -1310,6 +1415,8 @@ class SizeFormField(forms.CharField):
                 widget.custom_values = _normalize_custom_values(custom_values)
             if entry_region is not None:
                 widget.entry_region = _normalize_entry_region(entry_region)
+            if entry_regions is not None:
+                widget.entry_regions = _normalize_entry_regions(entry_regions)
             if show_chart_link is not None:
                 widget.show_chart_link = bool(show_chart_link)
             if selection is not None:
@@ -1317,6 +1424,7 @@ class SizeFormField(forms.CharField):
             if unavailable is not None:
                 widget.unavailable = _normalize_unavailable(unavailable)
             _check_entry_region(widget.size_unit, widget.entry_region)
+            _check_entry_regions(widget.size_unit, widget.entry_regions, widget.entry_region)
         super().__init__(*args, **kwargs)
 
     def _token_and_unit(self, value: Any) -> tuple[str, SizeUnit | None]:

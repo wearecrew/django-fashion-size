@@ -1153,6 +1153,195 @@ def test_entry_region_must_be_a_region_the_size_supports() -> None:
         SizeFormField(size_unit="in-shorts-inseam", entry_region="eu")
 
 
+class LimitedRegionsForm(forms.Form):
+    """UK, EU, and US stay selectable. AU and FR do not."""
+
+    value = SizeFormField(
+        size_unit="uk-dress-size",
+        entry_regions=["uk", "eu", "us"],
+        age_group="adult",
+        gender="female",
+    )
+
+
+def test_entry_regions_limit_the_region_select() -> None:
+    form = LimitedRegionsForm(initial={"value": "10"})
+    config = _config(form, "value")
+    measurement = config["units"]["uk-dress-size"]["measurement"]
+    assert measurement["format_locked"] is False
+    assert measurement["storage_format"] == "uk"
+    assert [item["value"] for item in measurement["formats"]] == ["uk", "eu", "us"]
+    assert "au" not in [item["value"] for item in measurement["formats"]]
+    assert "fr" not in [item["value"] for item in measurement["formats"]]
+    assert [column["key"] for column in config["charts"]["dress"]["columns"]] == [
+        "uk",
+        "eu",
+        "us",
+        "au",
+        "fr",
+    ]
+    html = str(form["value"])
+    assert 'name="value__format" value="uk"' in html
+
+
+def test_entry_regions_keep_the_listed_order_and_accept_eur() -> None:
+    form = forms.Form()
+    form.fields["value"] = SizeFormField(
+        size_unit="uk-band-size",
+        entry_regions=["US", "EUR", "uk"],
+        age_group="adult",
+        gender="female",
+    )
+    measurement = _config(form, "value")["units"]["uk-band-size"]["measurement"]
+    assert [item["value"] for item in measurement["formats"]] == ["us", "eu", "uk"]
+    assert measurement["format_locked"] is False
+
+
+def test_entry_regions_convert_an_allowed_region_and_reject_others() -> None:
+    posted = LimitedRegionsForm(
+        data={
+            "value__active": "1",
+            "value__entry": "38",
+            "value__format": "eu",
+            "value__unit": "uk-dress-size",
+            "value__age_group": "adult",
+            "value__gender": "female",
+        }
+    )
+    assert posted.is_valid(), posted.errors
+    assert posted.cleaned_data["value"] == ("10", SIZE_UNIT_BY_SLUG["uk-dress-size"])
+    rejected = LimitedRegionsForm(
+        data={
+            "value__active": "1",
+            "value__entry": "10",
+            "value__format": "au",
+            "value__unit": "uk-dress-size",
+            "value__age_group": "adult",
+            "value__gender": "female",
+        }
+    )
+    assert not rejected.is_valid()
+    assert "UK, EU, or US" in rejected.errors["value"][0]
+
+
+def test_entry_regions_ignore_regions_the_size_does_not_have() -> None:
+    form = forms.Form()
+    form.fields["value"] = SizeFormField(
+        size_unit="uk-waist-size",
+        entry_regions=["uk", "eu", "us", "fr"],
+        age_group="adult",
+        gender="male",
+    )
+    measurement = _config(form, "value")["units"]["uk-waist-size"]["measurement"]
+    assert [item["value"] for item in measurement["formats"]] == ["uk", "eu", "us"]
+
+
+def test_one_entry_region_locks_the_select() -> None:
+    form = forms.Form()
+    form.fields["value"] = SizeFormField(
+        size_unit="uk-dress-size",
+        entry_regions=["eu"],
+        age_group="adult",
+        gender="female",
+    )
+    measurement = _config(form, "value")["units"]["uk-dress-size"]["measurement"]
+    assert measurement["format_locked"] is True
+    assert [item["value"] for item in measurement["formats"]] == ["eu"]
+    html = str(form["value"])
+    assert 'name="value__format" value="eu"' in html
+
+
+def test_entry_regions_leave_length_and_label_units_alone() -> None:
+    length = build_size_value_config(
+        size_unit="in-shorts-inseam",
+        entry_regions=["uk", "eu", "us"],
+    )
+    assert [item["value"] for item in length["units"]["in-shorts-inseam"]["measurement"]["formats"]] == [
+        "in",
+        "cm",
+    ]
+    label = SizeFormField(size_unit="letter", entry_regions=["uk", "eu", "us"])
+    assert label.widget.entry_regions == ("uk", "eu", "us")
+
+
+def test_hidden_storage_region_starts_on_an_allowed_region() -> None:
+    form = forms.Form()
+    form.fields["value"] = SizeFormField(
+        size_unit="au-dress-size",
+        entry_regions=["uk", "eu", "us"],
+        age_group="adult",
+        gender="female",
+    )
+    form.initial["value"] = "10"
+    config = _config(form, "value")
+    measurement = config["units"]["au-dress-size"]["measurement"]
+    assert measurement["storage_format"] == "au"
+    assert [item["value"] for item in measurement["formats"]] == ["uk", "eu", "us"]
+    html = str(form["value"])
+    assert 'name="value__format" value="uk"' in html
+    assert config["units"]["au-dress-size"]["values"]["uk"]
+
+
+def test_entry_regions_must_include_the_locked_region() -> None:
+    with pytest.raises(ValueError, match="entry_region"):
+        SizeFormField(
+            size_unit="uk-dress-size",
+            entry_region="au",
+            entry_regions=["uk", "eu", "us"],
+        )
+    locked = SizeFormField(
+        size_unit="uk-dress-size",
+        entry_region="eu",
+        entry_regions=["uk", "eu", "us"],
+        age_group="adult",
+        gender="female",
+    )
+    assert locked.widget.entry_region == "eu"
+    assert locked.widget.entry_regions == ("uk", "eu", "us")
+
+
+def test_entry_regions_must_be_regions_the_size_can_use() -> None:
+    with pytest.raises(ValueError, match="uk, eu, us, au, or fr"):
+        SizeFormField(size_unit="uk-dress-size", entry_regions=["inches"])
+    with pytest.raises(TypeError, match="list of regions"):
+        SizeFormField(size_unit="uk-dress-size", entry_regions="uk")
+    with pytest.raises(ValueError, match="none of the entry regions"):
+        SizeFormField(size_unit="uk-waist-size", entry_regions=["fr"])
+
+
+def test_size_field_passes_entry_regions() -> None:
+    field = SizeField(size_unit_field="size_unit", entry_regions=["uk", "eu", "us"])
+    assert field.deconstruct()[3]["entry_regions"] == ["uk", "eu", "us"]
+    plain = SizeField(size_unit_field="size_unit")
+    assert "entry_regions" not in plain.deconstruct()[3]
+    form_field = field.formfield()
+    assert isinstance(form_field, SizeFormField)
+    assert form_field.widget.entry_regions == ("uk", "eu", "us")
+
+
+def test_build_size_value_config_limits_entry_regions() -> None:
+    built = build_size_value_config(
+        size_unit="uk-dress-size",
+        age_group="adult",
+        gender="female",
+        entry_regions=["uk", "eu", "us"],
+    )
+    measurement = built["units"]["uk-dress-size"]["measurement"]
+    assert built["entryRegions"] == ["uk", "eu", "us"]
+    assert measurement["formats"] == [
+        {"value": "uk", "label": "UK"},
+        {"value": "eu", "label": "EU"},
+        {"value": "us", "label": "US"},
+    ]
+    with pytest.raises(ValueError, match="none of the entry regions"):
+        build_size_value_config(
+            size_unit="uk-waist-size",
+            age_group="adult",
+            gender="male",
+            entry_regions=["fr"],
+        )
+
+
 def _shared_config(config: dict) -> dict:
     """The payload ``build_size_value_config`` owns. The form adds field names and ``disabled``."""
     payload = dict(config)
