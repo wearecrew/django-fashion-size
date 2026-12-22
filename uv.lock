@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 
 [[package]]
@@ -54,7 +54,7 @@ wheels = [
 
 [[package]]
 name = "django-fashion-size"
-version = "0.13.2"
+version = "0.13.3"
 source = { editable = "." }
 dependencies = [
     { name = "django" },
@@ -73,7 +73,7 @@ testing = [
 [package.metadata]
 requires-dist = [
     { name = "django", specifier = ">=6.0,<7" },
-    { name = "fashion-size", specifier = ">=2026.11.13.1" },
+    { name = "fashion-size", specifier = ">=2026.12.22" },
     { name = "pytest", marker = "extra == 'testing'", specifier = ">=8" },
     { name = "ruff", marker = "extra == 'development'", specifier = ">=0.11,<1" },
     { name = "tox", marker = "extra == 'testing'", specifier = ">=4" },
@@ -82,11 +82,11 @@ provides-extras = ["testing", "development"]
 
 [[package]]
 name = "fashion-size"
-version = "2026.11.13.1"
+version = "2026.12.22"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d8/91/3e32abf54cbb21080d20c60f452c9a4ef4736ff20f4faafb789713085405/fashion_size-2026.11.13.1.tar.gz", hash = "sha256:3ef080d5cb1e4466fd39e00f75f21cfff3006447ff512fc84d3b5cc24727282c", size = 100726, upload-time = "2026-11-13T19:52:40.711Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4a/db/9c72bc5e85b664ce58463e960bee3188cdc9b9b4ca0d34f9fd4f58b63b5c/fashion_size-2026.12.22.tar.gz", hash = "sha256:6f3eff706ee37a2f288e0976e19b84ebd342ec2d9d98d712e2cb8527d006a055", size = 103741, upload-time = "2026-12-22T12:22:48.204Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/68/ed/0961f031cd9623a31e24a6de12b2090b82ba6ffc3b200fb07f4cfce6e6b8/fashion_size-2026.11.13.1-py3-none-any.whl", hash = "sha256:fa3a30c043727499365b797b8649e5762f67bc18c67b5b8444d7f4f24ecc62dd", size = 81539, upload-time = "2026-11-13T19:52:39.314Z" },
+    { url = "https://files.pythonhosted.org/packages/17/90/f3015cdfae2a1438e30cfcc33480b38bf3c982b77888874840a4f515c06f/fashion_size-2026.12.22-py3-none-any.whl", hash = "sha256:404162024c977a48c2abb02eaafad1c814a435f1d7b888967a63da833ee09303", size = 82860, upload-time = "2026-12-22T12:22:46.833Z" },
 ]
 
 [[package]]

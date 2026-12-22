@@ -23,6 +23,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.html import format_html, json_script
 from django.utils.safestring import mark_safe
+from django.utils.translation import get_language
 from django.utils.translation import gettext_lazy as _
 from fashion_size.brands import BrandName, resolve_brand_name
 from fashion_size.charts import chart_for
@@ -83,6 +84,9 @@ _OFF_CHART_TOKENS = {
     SizeFamily.SHOE_SIZE: SHOE_ALPHA_ORDER,
 }
 _SHOE_ALPHA_RANK = {token: index for index, token in enumerate(SHOE_ALPHA_ORDER)}
+# fashion-size ships German and French wording for label sizes. Recognition
+# stays English, so the widget maps those display words back to tokens.
+_LABEL_DISPLAY_LANGUAGES = ("en", "de", "fr")
 
 
 class _InvalidEntry:
@@ -176,17 +180,80 @@ def _check_entry_region(size_unit: SizeUnit | None, entry_region: str) -> None:
         raise ValueError(f"{size_unit.size_type.label} has no {region} sizes.")
 
 
+def _label_language_rows(
+    size_type: SizeType, language: str | None
+) -> list[tuple[str, str, str]]:
+    """``(token, english, display)`` rows for one language."""
+    vocabulary = size_type.vocabulary
+    if vocabulary is None:
+        return []
+    return [
+        (token, english, size_type.label_text(token, language=language))
+        for token, english in vocabulary.display
+    ]
+
+
+def _shown_label(label: str, english: str, token: str, *, collide: bool) -> str:
+    """Translated word, with the English word when two tokens share it."""
+    if not collide:
+        return label
+    if english.casefold() != label.casefold():
+        return f"{label} ({english})"
+    return f"{label} ({token})"
+
+
 def _label_suggestions(size_type: SizeType) -> list[dict[str, str]]:
     """Display word and canonical token for a label size type.
 
     Age bands have no fixed list; the field accepts a typed age and
     ``fashion-size`` canonicalises it. ``ONE`` is a stored letter token
     whose alias is ``one size``, so the suggestion shows that word.
+    German and French use the fashion-size translations (``Kurz``,
+    ``Taille unique``). fashion-size currently translates both proportion
+    ``tall`` and ``long`` as German ``Lang``, so a colliding word keeps
+    the English in parentheses and the select can still tell them apart.
     """
-    vocabulary = size_type.vocabulary
-    if vocabulary is None:
-        return []
-    return [{"input": label, "stored": token} for token, label in vocabulary.display]
+    rows = _label_language_rows(size_type, get_language())
+    counts: dict[str, int] = {}
+    for _token, _english, label in rows:
+        key = label.casefold()
+        counts[key] = counts.get(key, 0) + 1
+    return [
+        {
+            "input": _shown_label(
+                label,
+                english,
+                token,
+                collide=counts[label.casefold()] > 1,
+            ),
+            "stored": token,
+        }
+        for token, english, label in rows
+    ]
+
+
+def _label_tokens_for_text(size_type: SizeType, text: str) -> set[str]:
+    """Stored tokens whose English or translated display matches ``text``."""
+    needle = text.strip()
+    if not needle:
+        return set()
+    folded = needle.casefold()
+    matches: set[str] = set()
+    for language in _LABEL_DISPLAY_LANGUAGES:
+        rows = _label_language_rows(size_type, language)
+        counts: dict[str, int] = {}
+        for _token, _english, label in rows:
+            key = label.casefold()
+            counts[key] = counts.get(key, 0) + 1
+        for token, english, label in rows:
+            forms = {token, english, label}
+            if counts[label.casefold()] > 1:
+                forms.add(
+                    _shown_label(label, english, token, collide=True)
+                )
+            if any(form.casefold() == folded for form in forms):
+                matches.add(token)
+    return matches
 
 
 def _canonical_label(size_unit: SizeUnit, text: str) -> str:
@@ -194,7 +261,8 @@ def _canonical_label(size_unit: SizeUnit, text: str) -> str:
 
     ``Size.from_raw`` folds aliases (``small``, ``one size``, ``6 months``).
     A saved letter token such as ``ONE`` is not itself an alias, so a value
-    already in the vocabulary is kept.
+    already in the vocabulary is kept. The widget posts the visible word, so
+    a German or French translation is accepted when it names one token.
     """
     try:
         return stored_size_token(Size.from_raw(text, size_unit))
@@ -203,6 +271,9 @@ def _canonical_label(size_unit: SizeUnit, text: str) -> str:
         token = text.strip()
         if vocabulary is not None and token in dict(vocabulary.display):
             return token
+        matched = _label_tokens_for_text(size_unit.size_type, text)
+        if len(matched) == 1:
+            return matched.pop()
         raise ValidationError(_UNRECOGNISED_LABEL) from None
 
 
@@ -462,6 +533,11 @@ def _normalize_unavailable(values: list[str] | None) -> tuple[str, ...]:
 
 def _stored_token_for_unit(size_unit: SizeUnit, text: str) -> str | None:
     """Canonical stored token for ``text`` in ``size_unit``, or ``None``."""
+    if size_unit.size_type.family == SizeFamily.LABEL:
+        try:
+            return _canonical_label(size_unit, text)
+        except ValidationError:
+            return None
     try:
         return stored_size_token(Size.from_raw(text, size_unit))
     except (ValueError, InvalidOperation, TypeError, ValidationError):

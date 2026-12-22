@@ -21,6 +21,7 @@ if not settings.configured:
     django.setup()
 
 from django.db import models
+from django.utils.translation import override
 
 from fashion_size.scales import shoe_attribute_values
 from fashion_size.types import (
@@ -744,6 +745,140 @@ def test_letter_size_lists_its_vocabulary_and_stores_the_canonical_token() -> No
     )
     assert not rejected.is_valid()
     assert "not recognised" in rejected.errors["size"][0]
+
+
+def _label_input(config: dict, unit: str, stored: str) -> str:
+    item = next(
+        entry
+        for entry in config["units"][unit]["values"][unit]
+        if entry["stored"] == stored
+    )
+    return item["input"]
+
+
+def test_label_suggestions_follow_german_and_french() -> None:
+    english = build_size_value_config(size_unit="trouser-length")
+    assert _label_input(english, "trouser-length", "short") == "Short"
+    assert _label_input(english, "trouser-length", "regular") == "Regular"
+    with override("de"):
+        german = build_size_value_config(size_unit="trouser-length")
+        assert _label_input(german, "trouser-length", "short") == "Kurz"
+        assert _label_input(german, "trouser-length", "regular") == "Normal"
+        width = build_size_value_config(size_unit="shoe-width")
+        assert _label_input(width, "shoe-width", "wide") == "Weit"
+        letter = build_size_value_config(size_unit="letter")
+        assert _label_input(letter, "letter", "ONE") == "Einheitsgröße"
+        assert _label_input(letter, "letter", "M") == "M"
+    with override("fr"):
+        french = build_size_value_config(size_unit="trouser-length")
+        assert _label_input(french, "trouser-length", "short") == "Court"
+        assert _label_input(french, "trouser-length", "mid") == "Mi-long"
+        letter = build_size_value_config(size_unit="letter")
+        assert _label_input(letter, "letter", "ONE") == "Taille unique"
+        width = build_size_value_config(size_unit="shoe-width")
+        assert _label_input(width, "shoe-width", "wide") == "Large"
+
+
+def test_german_proportion_labels_stay_unique_when_translations_collide() -> None:
+    with override("de"):
+        config = build_size_value_config(size_unit="proportion", selection="select")
+        values = config["units"]["proportion"]["values"]["proportion"]
+        labels = [item["input"] for item in values]
+        assert len(labels) == len(set(labels))
+        tall = next(item for item in values if item["stored"] == "tall")
+        long = next(item for item in values if item["stored"] == "long")
+        assert tall["input"] != long["input"]
+        assert tall["input"].startswith("Lang")
+        assert long["input"].startswith("Lang")
+        posted_tall = ItemForm(
+            data={
+                "size_unit": "proportion",
+                "size__active": "1",
+                "size__entry": tall["input"],
+                "size__format": "proportion",
+                "size__unit": "proportion",
+            }
+        )
+        posted_long = ItemForm(
+            data={
+                "size_unit": "proportion",
+                "size__active": "1",
+                "size__entry": long["input"],
+                "size__format": "proportion",
+                "size__unit": "proportion",
+            }
+        )
+        ambiguous = ItemForm(
+            data={
+                "size_unit": "proportion",
+                "size__active": "1",
+                "size__entry": "Lang",
+                "size__format": "proportion",
+                "size__unit": "proportion",
+            }
+        )
+    assert posted_tall.is_valid(), posted_tall.errors
+    assert posted_tall.cleaned_data["size"] == (
+        "tall",
+        SIZE_UNIT_BY_SLUG["proportion"],
+    )
+    assert posted_long.is_valid(), posted_long.errors
+    assert posted_long.cleaned_data["size"] == (
+        "long",
+        SIZE_UNIT_BY_SLUG["proportion"],
+    )
+    assert not ambiguous.is_valid()
+    assert "not recognised" in ambiguous.errors["size"][0]
+
+
+def test_translated_label_words_store_the_canonical_token() -> None:
+    with override("de"):
+        german = ItemForm(
+            data={
+                "size_unit": "trouser-length",
+                "size__active": "1",
+                "size__entry": "Kurz",
+                "size__format": "trouser-length",
+                "size__unit": "trouser-length",
+            }
+        )
+        one = ItemForm(
+            data={
+                "size_unit": "letter",
+                "size__active": "1",
+                "size__entry": "Einheitsgröße",
+                "size__format": "letter",
+                "size__unit": "letter",
+            }
+        )
+        unavailable = build_size_value_config(
+            size_unit="trouser-length", unavailable=["Kurz"]
+        )
+    with override("fr"):
+        french = ItemForm(
+            data={
+                "size_unit": "shoe-width",
+                "size__active": "1",
+                "size__entry": "Large",
+                "size__format": "shoe-width",
+                "size__unit": "shoe-width",
+            }
+        )
+    assert german.is_valid(), german.errors
+    assert german.cleaned_data["size"] == (
+        "short",
+        SIZE_UNIT_BY_SLUG["trouser-length"],
+    )
+    assert one.is_valid(), one.errors
+    assert one.cleaned_data["size"] == ("ONE", SIZE_UNIT_BY_SLUG["letter"])
+    short = next(
+        item
+        for item in unavailable["units"]["trouser-length"]["values"]["trouser-length"]
+        if item["stored"] == "short"
+    )
+    assert short["unavailable"] is True
+    assert french.is_valid(), french.errors
+    assert french.cleaned_data["size"] == ("wide", SIZE_UNIT_BY_SLUG["shoe-width"])
 
 
 def test_trouser_length_alias_stores_the_canonical_token() -> None:

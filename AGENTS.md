@@ -76,6 +76,7 @@ Run a single test with `uv run pytest tests/test_size_value_widget.py::test_name
 - Brand charts come from `fashion_size.charts.chart_for(...)`. The returned `BrandConversionChart` exposes `effective_from`, `updated_at`, and `effective_until` in recent releases. Read them with `getattr` so older versions still work.
 - Do not import `BrandConversionChart` from `fashion_size.brands`. It lives in `fashion_size.charts`.
 - Before changing how this package calls fashion-size, inspect the installed signature. For example: `uv run python -c "import inspect; from fashion_size.types import ConversionScale as C; print(inspect.signature(C))"`.
+- Label size display uses `SizeType.label_text(token, language=...)`. Omitting `language` stays English even after `register_display_language`. Pass Django's `get_language()`. Recognition stays English, so the widget maps a translated word back to the stored token.
 
 ## Coding conventions
 
