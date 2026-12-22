@@ -16,10 +16,13 @@ if not settings.configured:
     django.setup()
 
 from fashion_size.demographics import Demographic
+from django.utils.translation import override
 from fashion_size.types import (
     AU_BAND_SIZE,
     EU_BAND_SIZE,
     EU_WAIST_SIZE,
+    LETTER_SIZE,
+    TROUSER_LENGTH_SIZE,
     UK_BAND_SIZE,
     UK_CHEST_SIZE,
     UK_DRESS_SIZE,
@@ -65,3 +68,16 @@ def test_waist_conversion_stays_on_the_regional_chart() -> None:
 
 def test_dress_size_keeps_its_region_prefix() -> None:
     assert Size.from_raw(10, UK_DRESS_SIZE).display() == "UK 10"
+
+
+def test_label_display_follows_django_language() -> None:
+    length = Size.from_raw("short", TROUSER_LENGTH_SIZE)
+    one = Size.from_raw("one size", LETTER_SIZE)
+    assert length.display() == "Short"
+    assert one.display() == "One size"
+    with override("de"):
+        assert length.display() == "Kurz"
+        assert one.display() == "Einheitsgröße"
+    with override("fr"):
+        assert length.display() == "Court"
+        assert one.display() == "Taille unique"
