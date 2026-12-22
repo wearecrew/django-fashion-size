@@ -26,7 +26,12 @@ function postedFormat(measurement) {
   if (measurement?.format_locked && measurement.formats?.length) {
     return measurement.formats[0].value;
   }
-  return measurement?.storage_format || "";
+  const storage = measurement?.storage_format || "";
+  const formats = measurement?.formats || [];
+  if (storage && formats.some((item) => item.value === storage)) {
+    return storage;
+  }
+  return formats[0]?.value || storage;
 }
 
 function isCustomToken(customValues, value) {
